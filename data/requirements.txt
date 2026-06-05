@@ -1,0 +1,48 @@
+# KanaForge — Data Ingestion Pipeline
+# The $0 API Cost Factory
+#
+# Python environment for all 4 pipeline stages.
+# Tested with Python 3.11+ on macOS (Apple Silicon) and Linux (CUDA).
+#
+# Install with:
+#   pip install -r requirements.txt
+#
+# For GPU acceleration on Apple Silicon:
+#   CMAKE_ARGS="-DLLAMA_METAL=on" pip install llama-cpp-python --force-reinstall
+#
+# For CUDA (NVIDIA):
+#   CMAKE_ARGS="-DLLAMA_CUDA=on" pip install llama-cpp-python --force-reinstall
+
+# ── Core data stack ───────────────────────────────────────────────────
+pandas>=2.2.0
+numpy>=1.26.0
+lxml>=5.1.0            # fast XML parsing for JMDict / KANJIDIC2 / KanjiVG
+xmltodict>=0.13.0      # dict-friendly XML for quick prototyping
+tqdm>=4.66.0           # progress bars for batch jobs
+loguru>=0.7.2          # structured logging
+python-dotenv>=1.0.0   # .env config loading
+pydantic>=2.6.0        # JSON schema validation + serialisation
+
+# ── Database ──────────────────────────────────────────────────────────
+psycopg[binary]>=3.1.18    # PostgreSQL driver (psycopg3, async-ready)
+pgvector>=0.2.5            # Python client for pgvector types
+sqlalchemy>=2.0.28         # ORM / session management
+alembic>=1.13.1            # migration runner (mirrors backend/sql/migrations/)
+
+# ── Local LLM (Qwen GGUF via llama.cpp) ──────────────────────────────
+llama-cpp-python>=0.2.56   # llama.cpp Python bindings (CPU/Metal/CUDA)
+instructor>=1.2.0          # enforce structured JSON output from any LLM
+openai>=1.14.0             # instructor uses the OpenAI-compatible interface
+
+# ── Audio synthesis ───────────────────────────────────────────────────
+# OmniVoice (k2-fsa) — install separately; see pipeline/audio/README.md
+soundfile>=0.12.1          # read/write .wav files
+pydub>=0.25.1              # convert wav → mp3
+ffmpeg-python>=0.2.0       # wraps ffmpeg binary (must be installed on OS)
+boto3>=1.34.0              # upload .mp3 to S3 / Supabase Storage
+
+# ── NLP utilities ─────────────────────────────────────────────────────
+fugashi>=1.3.1             # MeCab tokenizer Python wrapper
+ipadic>=1.0.0              # MeCab IPADIC dictionary (fallback)
+jaconv>=0.3.4              # kana/romaji conversion utilities
+cutlet>=0.3.0              # romaji transliteration
