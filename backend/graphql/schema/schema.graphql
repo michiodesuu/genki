@@ -1,0 +1,176 @@
+# GraphQL Schema — Genki (KanaForge)
+# This schema is the 1:1 mirror of the Drift SQLite tables on the Flutter client.
+# Every field name matches the client model so the sync layer needs zero mapping.
+
+scalar DateTime  # ISO-8601 with timezone
+scalar JSON      # Arbitrary JSON (used for JSONB properties + metadata)
+
+# ─────────────────────────────────────────────────────────────
+# Domain types
+# ─────────────────────────────────────────────────────────────
+
+type User {
+  id:                ID!
+  email:             String!
+  displayName:       String
+  currentLevel:      Int!
+  maxLevelGranted:   Int!
+  subscriptionTier:  String!   # "free" | "trial" | "master"
+  createdAt:         DateTime!
+}
+
+type Card {
+  id:                     ID!
+  noteId:                 ID!
+  userId:                 ID!
+  deckId:                 ID!
+  state:                  String!   # new | learning | review | relearning | suspended | buried
+  dueDate:                DateTime!
+  intervalDays:           Int!
+  easinessFactor:         Float!
+  stability:              Float!
+  difficulty:             Float!
+  repsCount:              Int!
+  lapsesCount:            Int!
+  meaningIncorrectCount:  Int!
+  readingIncorrectCount:  Int!
+}
+
+type StudyEvent {
+  id:               ID!
+  userId:           ID!
+  cardId:           ID
+  eventType:        String!   # LOG_REVIEW | DEDUCT_HEART | ADD_GEMS | UNLOCK_LEVEL
+  ratingScore:      Int       # 1-4 FSRS rating (null for non-review events)
+  reviewDurationMs: Int
+  deviceId:         String!
+  deviceSeq:        Int!
+  happenedAt:       DateTime!
+}
+
+# ─────────────────────────────────────────────────────────────
+# Knowledge Graph types
+# ─────────────────────────────────────────────────────────────
+
+enum KGNodeLabel {
+  RADICAL
+  KANJI
+  VOCAB
+  GRAMMAR
+  CONCEPT
+}
+
+enum KGRelationType {
+  HAS_RADICAL        # 木 —HAS_RADICAL→ 森
+  PHONETIC_OF        # 建 —PHONETIC_OF→ 鍵 (same on-yomi ケン)
+  USED_IN_VOCAB      # 食 —USED_IN_VOCAB→ 食べ物
+  SPOBL_DEPENDENCY   # grammatical Subject-Predicate-Oblique link
+}
+
+type KGNode {
+  id:           ID!
+  label:        KGNodeLabel!
+  name:         String!
+  properties:   JSON       # { "jlpt": "N5", "onyomi": "ショク", "meaning": "eat" }
+  # ← One GraphQL request fetches the full sub-graph via DataLoader (no N+1)
+  relatedNodes: [KGEdge!]!
+}
+
+type KGEdge {
+  id:           ID!
+  sourceId:     ID!
+  targetId:     ID!
+  source:       KGNode!
+  target:       KGNode!
+  relationType: KGRelationType!
+  confidence:   Float!
+  metadata:     JSON
+}
+
+# Result of a semantic vector search
+type SemanticSearchResult {
+  node:       KGNode!
+  similarity: Float!   # cosine similarity 0.0 – 1.0
+}
+
+# ─────────────────────────────────────────────────────────────
+# Sync payload types
+# ─────────────────────────────────────────────────────────────
+
+type SyncResult {
+  id:     ID!
+  status: String!   # "SYNCED" | "SKIPPED" (idempotent duplicate) | "FAILED"
+  error:  String    # populated only when status = FAILED
+}
+
+# ─────────────────────────────────────────────────────────────
+# Input types
+# ─────────────────────────────────────────────────────────────
+
+input StudyEventInput {
+  id:               ID!        # UUID v4 generated on-device
+  cardId:           ID
+  eventType:        String!
+  ratingScore:      Int
+  reviewDurationMs: Int
+  deviceId:         String!
+  deviceSeq:        Int!
+  happenedAt:       DateTime!
+}
+
+input CardStateInput {
+  id:                     ID!
+  state:                  String!
+  dueDate:                DateTime!
+  intervalDays:           Int!
+  easinessFactor:         Float!
+  stability:              Float!
+  difficulty:             Float!
+  repsCount:              Int!
+  lapsesCount:            Int!
+  meaningIncorrectCount:  Int!
+  readingIncorrectCount:  Int!
+}
+
+input SemanticSearchInput {
+  # Plain-text query; the server embeds it then does ANN search via pgvector
+  query:      String!
+  label:      KGNodeLabel   # optional filter
+  jlptLevel:  String        # optional: "N5" | "N4" | … filters properties JSONB
+  topK:       Int           # default 10
+}
+
+# ─────────────────────────────────────────────────────────────
+# Root operations
+# ─────────────────────────────────────────────────────────────
+
+type Query {
+  # Auth
+  me: User!
+
+  # Cards
+  dueCards(limit: Int, offset: Int): [Card!]!
+
+  # Knowledge Graph — single node with its full edge sub-graph
+  kgNode(id: ID!): KGNode
+  # Cluster view: all nodes reachable in N hops from a root
+  kgSubgraph(rootId: ID!, maxHops: Int): [KGNode!]!
+  # Shortest path between two nodes (Dijkstra on the edges table)
+  kgPath(fromId: ID!, toId: ID!): [KGNode!]!
+
+  # Semantic search (pgvector ANN via HNSW index)
+  semanticSearch(input: SemanticSearchInput!): [SemanticSearchResult!]!
+}
+
+type Mutation {
+  # ─── Sync (Idempotent) ────────────────────────────────────
+  # Accepts a batch of up to 500 events. Duplicates are silently
+  # skipped via ON CONFLICT (device_id, device_seq) DO NOTHING.
+  syncEvents(inputs: [StudyEventInput!]!): [SyncResult!]!
+
+  # Upsert FSRS card states after a review session
+  syncCardStates(inputs: [CardStateInput!]!): [SyncResult!]!
+
+  # ─── Auth ─────────────────────────────────────────────────
+  signIn(email: String!, password: String!): String!   # returns JWT
+}
